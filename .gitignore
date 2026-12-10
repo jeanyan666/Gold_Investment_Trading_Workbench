@@ -1,0 +1,14 @@
+# Python bytecode & macOS metadata
+__pycache__/
+*.py[cod]
+*.pyo
+.DS_Store
+.venv/
+venv/
+
+# Runtime SQLite WAL database, raw imports & live state (packaged in backups/gold-quant-latest.tar.gz)
+data/
+
+# Keep only the single latest WAL hot-backup bundle in Git
+backups/*
+!backups/gold-quant-latest.tar.gz
