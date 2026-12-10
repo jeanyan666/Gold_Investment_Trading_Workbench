@@ -27,7 +27,7 @@
 - `live_server.py` & `build_dashboard.py`：**双市场二合一本地实时看板（`http://127.0.0.1:8765`）+ 独立状态机静音盯盘**
   - 顶部一键切换 **🌍 国际伦敦金模式** 与 **🏦 银行积存金模式**（直接展示「当前国内金价 ¥/克 ｜ 牛熊防守线 EMA150 ｜ 安全垫元/克」与 0 费定投提示点，且牛熊判定严格锚定已收盘日线防盘中闪烁），直连 Python `/api/backtest` 绝不静默降级；
   - 持仓状态独立持久化至 `data/monitor_state.json`，支持增量 `last_checked_closed_ts` 游标与休眠 30 分钟过期信号拦截，Mac 桌面通知完全静音。
-- `test_engine.py`：**14 项全自动回归测试**（覆盖 4H 状态机 100% 逐笔一致性、未收盘触损平仓、方案 A 新闻拦截、NY 17:00 聚合、真实 Bid/Ask、银行积存金真实费率与 0 费定投、3 根突破窗口与东财 1D 日切对齐）。
+- `test_engine.py`：**15 项全自动回归测试**（覆盖 4H 状态机 100% 逐笔一致性、未收盘触损平仓、方案 A 新闻拦截、NY 17:00 聚合、真实 Bid/Ask、银行积存金真实费率与 0 费定投、3 根突破窗口与东财 1D 日切对齐、跨平台 SSL 与状态文件容灾）。
 - `research_v3_frontier.py` / `research_audit_v2.py` / `run_analysis.py`：23.6 年多维严谨核验与消融研究脚本。
 - `STRATEGY_DOC.md`：策略数学规则、参数速查与完整 V1 → V3 迭代记录。
 
@@ -42,7 +42,7 @@ python3 live_server.py --port 8765
 #    防 Mac 休眠挂机启动
 caffeinate -i python3 live_server.py --port 8765
 
-# 2. 运行全部 14 项自动化回归测试
+# 2. 运行全部 15 项自动化回归测试
 python3 test_engine.py
 
 # 3. 查看 SQLite 库内各单源分区统计

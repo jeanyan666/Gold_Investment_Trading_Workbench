@@ -22,6 +22,7 @@ import csv
 import io
 import json
 import math
+import os
 import re
 import ssl
 import time
@@ -32,7 +33,14 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from storage import DB_PATH, get_conn, CST
 
-SSL_CTX = ssl.create_default_context(cafile="/etc/ssl/cert.pem")
+def _build_ssl_context() -> ssl.SSLContext:
+    macos_ca = "/etc/ssl/cert.pem"
+    if os.path.exists(macos_ca):
+        return ssl.create_default_context(cafile=macos_ca)
+    return ssl.create_default_context()
+
+
+SSL_CTX = _build_ssl_context()
 HEADERS_GENERIC = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
 HEADERS_SINA = {**HEADERS_GENERIC, "Referer": "https://finance.sina.com.cn"}
 

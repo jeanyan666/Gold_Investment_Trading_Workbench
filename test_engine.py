@@ -518,6 +518,47 @@ def test_eastmoney_1d_ny_close_and_3bar_breakout_latch() -> None:
     print(f"[PASS] 测试14通过：eastmoney 1D美东17:00日切对齐 + 3根突破窗口(首根ER={en[168]['er']}拦截 -> 次根ER={en[169]['er']}成功上车)！")
 
 
+def test_cross_platform_ssl_corrupt_state_backup_and_backfill_errors() -> None:
+    """验证3项P0可靠性修复：1) 非Mac环境无/etc/ssl/cert.pem不崩溃；2) 损坏state自动备份+原子写；3) 回填失败月份不再静默吞掉"""
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    import macro_feed
+    import live_server
+    import data_feed
+
+    # 1. 模拟 Windows/Linux（无 /etc/ssl/cert.pem）下构建 SSL 上下文不崩溃
+    with patch("macro_feed.os.path.exists", return_value=False):
+        ctx = macro_feed._build_ssl_context()
+        assert ctx is not None
+
+    # 2. 模拟 monitor_state.json 写入中断损坏 -> _load_state 自动备份并告警；_save_state 原子写入无残留 .tmp
+    with tempfile.TemporaryDirectory() as tmp:
+        fake_state = Path(tmp) / "monitor_state.json"
+        fake_state.write_text("{broken json...", encoding="utf-8")
+        eng = object.__new__(live_server.GoldLiveEngine)
+        with patch.object(live_server, "STATE_FILE", fake_state):
+            st = eng._load_state()
+            assert st["active_position"] is None
+            corrupt_files = list(Path(tmp).glob("monitor_state.corrupt-*.json"))
+            assert len(corrupt_files) == 1, "损坏的 monitor_state.json 必须被自动备份！"
+            assert corrupt_files[0].read_text(encoding="utf-8") == "{broken json..."
+
+            eng.state = st
+            eng._save_state()
+            assert fake_state.exists()
+            assert not list(Path(tmp).glob("*.tmp")), "原子写入后不应残留 .tmp 文件！"
+            assert isinstance(live_server.json.loads(fake_state.read_text(encoding="utf-8")), dict)
+
+    # 3. 模拟 Dukascopy 单月拉取异常 -> 返回 failed_months 清单而不再静默吞异常
+    with patch("data_feed.fetch_dukascopy_xau_1h_month", side_effect=RuntimeError("mock timeout")):
+        res = data_feed.backfill_dukascopy_history(start_year=2025, end_year=2025)
+        assert res["1h"] == 0 and len(res["failed_months"]) == 12
+        assert res["failed_months"][0]["month"] == "2025-01" and "mock timeout" in res["failed_months"][0]["error"]
+
+    print("[PASS] 测试15通过：跨平台SSL回退 + 状态文件原子写/损坏备份 + 回填失败月份清单 全部验证通过！")
+
+
 if __name__ == "__main__":
     test_aggregate_bars_ny_close_and_completeness()
     test_state_machine_matches_backtest_dukascopy_4h()
@@ -533,4 +574,5 @@ if __name__ == "__main__":
     test_plan_a_news_gate_and_tier_classification()
     test_jicunjin_1d_asymmetric_fees_and_dca()
     test_eastmoney_1d_ny_close_and_3bar_breakout_latch()
-    print("\nALL 14 REGRESSION TESTS PASSED!")
+    test_cross_platform_ssl_corrupt_state_backup_and_backfill_errors()
+    print("\nALL 15 REGRESSION TESTS PASSED!")

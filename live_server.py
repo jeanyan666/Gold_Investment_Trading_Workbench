@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import threading
 import time
@@ -433,6 +434,8 @@ class GoldLiveEngine:
         if STATE_FILE.exists():
             try:
                 st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+                if not isinstance(st, dict):
+                    raise ValueError("状态文件内容不是合法 JSON 对象")
                 st.setdefault("version", 2.1)
                 st.setdefault("last_processed_closed_ts", 0)
                 st.setdefault("active_position", None)
@@ -440,8 +443,18 @@ class GoldLiveEngine:
                 st.setdefault("paper_equity", MONITOR_CFG.initial_capital)
                 st.setdefault("closed_live_trades", [])
                 return st
-            except Exception:
-                pass
+            except Exception as e:
+                ts_tag = datetime.now(CST).strftime("%Y%m%d-%H%M%S")
+                corrupt_bak = STATE_FILE.with_name(f"monitor_state.corrupt-{ts_tag}.json")
+                try:
+                    corrupt_bak.write_bytes(STATE_FILE.read_bytes())
+                    bak_msg = f"已备份损坏文件至 {corrupt_bak}"
+                except Exception as be:
+                    bak_msg = f"备份损坏文件失败: {be}"
+                print(
+                    f"[状态机严重告警] 读取 {STATE_FILE} 失败 ({e})！{bak_msg}。"
+                    f"已重置为空仓基线，若此前有真实持仓请立即人工核对，防止重复开仓！"
+                )
         return {
             "version": 2.1,
             "last_processed_closed_ts": 0,
@@ -455,7 +468,13 @@ class GoldLiveEngine:
         self.state["seen_events"] = self.state.get("seen_events", [])[-300:]
         self.state["closed_live_trades"] = self.state.get("closed_live_trades", [])[-100:]
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        STATE_FILE.write_text(json.dumps(self.state, ensure_ascii=False, indent=2), encoding="utf-8")
+        payload = json.dumps(self.state, ensure_ascii=False, indent=2)
+        tmp_path = STATE_FILE.with_suffix(".json.tmp")
+        with tmp_path.open("w", encoding="utf-8") as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        tmp_path.replace(STATE_FILE)
 
     def _load_from_db(self) -> None:
         for iv in ("15m", "1h", "4h", "1d"):

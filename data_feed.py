@@ -306,7 +306,7 @@ def fetch_dukascopy_xau_1h_month(year: int, month: int) -> List[Dict[str, Any]]:
     return bars
 
 
-def backfill_dukascopy_history(start_year: int = 2020, end_year: Optional[int] = None) -> Dict[str, int]:
+def backfill_dukascopy_history(start_year: int = 2020, end_year: Optional[int] = None) -> Dict[str, Any]:
     """按月并发拉取多年 Dukascopy 纯净 XAU/USD 1H 现货历史并写入 SQLite (source='dukascopy_xau')"""
     now_utc = datetime.now(timezone.utc)
     if end_year is None:
@@ -319,25 +319,35 @@ def backfill_dukascopy_history(start_year: int = 2020, end_year: Optional[int] =
             tasks.append((yr, mo))
 
     all_1h: List[Dict[str, Any]] = []
+    failed_months: List[Dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=6) as pool:
         futs = {pool.submit(fetch_dukascopy_xau_1h_month, yr, mo): (yr, mo) for yr, mo in tasks}
         for fut in as_completed(futs):
+            yr, mo = futs[fut]
             try:
                 mb = fut.result()
                 if mb:
                     all_1h.extend(mb)
-            except Exception:
-                pass
+                else:
+                    failed_months.append({"month": f"{yr}-{mo:02d}", "error": "返回空数据"})
+            except Exception as e:
+                failed_months.append({"month": f"{yr}-{mo:02d}", "error": str(e)})
+
+    if failed_months:
+        failed_months.sort(key=lambda x: x["month"])
+        sample = ", ".join(f"{x['month']}({x['error']})" for x in failed_months[:8])
+        more = f" 等共 {len(failed_months)} 个月" if len(failed_months) > 8 else ""
+        print(f"[回填告警] Dukascopy 缺失/失败月份 ({len(failed_months)}/{len(tasks)}): {sample}{more}")
 
     if not all_1h:
-        return {"1h": 0, "4h": 0, "1d": 0}
+        return {"1h": 0, "4h": 0, "1d": 0, "failed_months": failed_months}
 
     all_1h.sort(key=lambda x: x["open_ts"])
     n1 = upsert_bars("dukascopy_xau", "1h", all_1h)
     bars_1h_db = query_bars("dukascopy_xau", "1h")
     n4 = upsert_bars("dukascopy_xau", "4h", aggregate_bars(bars_1h_db, "4h"))
     nd = upsert_bars("dukascopy_xau", "1d", aggregate_bars(bars_1h_db, "1d"))
-    return {"1h": n1, "4h": n4, "1d": nd}
+    return {"1h": n1, "4h": n4, "1d": nd, "failed_months": failed_months}
 
 
 def _fetch_binance_vision_month(symbol: str, interval: str, year: int, month: int) -> List[Dict[str, Any]]:
@@ -378,7 +388,7 @@ def _fetch_binance_vision_month(symbol: str, interval: str, year: int, month: in
     return bars
 
 
-def backfill_paxg_history(start_year: int = 2021, end_year: Optional[int] = None, interval: str = "1h") -> Dict[str, int]:
+def backfill_paxg_history(start_year: int = 2021, end_year: Optional[int] = None, interval: str = "1h") -> Dict[str, Any]:
     """
     并发下载 5~6 年完整 PAXGUSDT (1:1 实物黄金) 月度归档并写入 SQLite (source='binance_paxg')，
     同时自动聚合生成同源 4h 与 1d 数据，供多年大数据回测、成本敏感性与 Walk-Forward 检验。
@@ -394,6 +404,7 @@ def backfill_paxg_history(start_year: int = 2021, end_year: Optional[int] = None
 
     all_bars: List[Dict[str, Any]] = []
     ok_months = 0
+    failed_months: List[Dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=8) as pool:
         futs = {pool.submit(_fetch_binance_vision_month, "PAXGUSDT", interval, yr, mo): (yr, mo) for yr, mo in tasks}
         for fut in as_completed(futs):
@@ -403,15 +414,23 @@ def backfill_paxg_history(start_year: int = 2021, end_year: Optional[int] = None
                 if mb:
                     all_bars.extend(mb)
                     ok_months += 1
-            except Exception:
-                pass
+                else:
+                    failed_months.append({"month": f"{yr}-{mo:02d}", "error": "返回空数据"})
+            except Exception as e:
+                failed_months.append({"month": f"{yr}-{mo:02d}", "error": str(e)})
+
+    if failed_months:
+        failed_months.sort(key=lambda x: x["month"])
+        sample = ", ".join(f"{x['month']}({x['error']})" for x in failed_months[:8])
+        more = f" 等共 {len(failed_months)} 个月" if len(failed_months) > 8 else ""
+        print(f"[回填告警] PAXG({interval}) 缺失/失败月份 ({len(failed_months)}/{len(tasks)}): {sample}{more}")
 
     if not all_bars:
-        return {interval: 0}
+        return {interval: 0, "failed_months": failed_months}
 
     all_bars.sort(key=lambda x: x["open_ts"])
     n_main = upsert_bars("binance_paxg", interval, all_bars)
-    out = {interval: n_main, "months": ok_months}
+    out: Dict[str, Any] = {interval: n_main, "months": ok_months, "failed_months": failed_months}
     if interval == "1h":
         db_1h = query_bars("binance_paxg", "1h")
         out["4h"] = upsert_bars("binance_paxg", "4h", aggregate_bars(db_1h, "4h"))
